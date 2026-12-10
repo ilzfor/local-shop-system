@@ -1,0 +1,7 @@
+# 執行時產生的資料（含管理密碼雜湊與填答內容），不要上傳
+data.json
+data.json.tmp
+uploads/
+node_modules/
+*.xlsx
+*.csv

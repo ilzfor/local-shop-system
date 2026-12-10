@@ -1,0 +1,202 @@
+<!DOCTYPE html>
+<html lang="zh-Hant-TW">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>本地表單系統</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<main id="app"></main>
+<script>
+const TYPE_NAMES = { text: '簡答', paragraph: '詳答', radio: '單選題', checkbox: '核取方塊', select: '下拉式選單', product: '商品（可選數量）' };
+const money = n => `NT$ ${Number(n || 0).toLocaleString('zh-TW')}`;
+const fmt = (q, v) => q.type === 'product' ? Object.entries(v || {}).map(([o, n]) => `${o} x${n}`).join('、') : [v ?? ''].flat().join('、');
+const app = document.getElementById('app');
+let info = { lan: [] };
+
+// 一律用 textContent 建 DOM，填答內容不會被當成 HTML 執行
+function el(tag, props = {}, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) k.includes('-') ? e.setAttribute(k, v) : (e[k] = v);
+  for (const k of kids.flat()) if (k != null) e.append(k);
+  return e;
+}
+async function api(url, opts = {}) {
+  const r = await fetch(url, { headers: { 'Content-Type': 'application/json' }, ...opts });
+  const data = await r.json();
+  if (r.status === 401 && !url.startsWith('/api/login')) { loginView(); throw new Error(data.error); }
+  if (!r.ok) throw new Error(data.error || '發生錯誤');
+  return data;
+}
+const links = id => [location.origin, ...info.lan].map(o => `${o}/f/${id}`);
+
+// 登入／第一次設定密碼
+async function loginView() {
+  const { setup } = await (await fetch('/api/session')).json();
+  const msg = el('p', { className: 'err', role: 'alert' });
+  const code = el('input', { type: 'text', id: 'code', autocomplete: 'off' });
+  const pw = el('input', { type: 'password', id: 'pw', autocomplete: setup ? 'new-password' : 'current-password', style: 'width:100%;padding:8px 10px;border:1px solid #ccc;border-radius:4px;font:inherit' });
+  const fm = el('form', { className: 'card head' },
+    el('h1', { textContent: setup ? '設定管理密碼' : '管理員登入' }),
+    setup ? el('p', { className: 'muted', textContent: '第一次使用，請輸入伺服器視窗裡印出的「設定碼」，並設定一組至少 8 個字元的密碼。' }) : null,
+    setup ? el('p', {}, el('label', { htmlFor: 'code', textContent: '設定碼' }), code) : null,
+    el('p', {}, el('label', { htmlFor: 'pw', textContent: '密碼' }), pw),
+    el('button', { type: 'submit', textContent: setup ? '設定並登入' : '登入' }), msg);
+  fm.onsubmit = async e => {
+    e.preventDefault();
+    try {
+      await api(setup ? '/api/setup' : '/api/login', { method: 'POST', body: JSON.stringify({ code: code.value.trim(), password: pw.value }) });
+      info = await api('/api/info'); route();
+    } catch (err) { msg.textContent = err.message; }
+  };
+  app.replaceChildren(fm);
+  (setup ? code : pw).focus();
+}
+
+async function route() {
+  app.replaceChildren();
+  const [, view, id] = location.hash.split('/');
+  try {
+    if (view === 'edit') await editView(id);
+    else if (view === 'results') await resultsView(id);
+    else await listView();
+  } catch (e) { if (!app.querySelector('form.card')) app.append(el('p', { className: 'err', textContent: e.message })); }
+}
+
+async function listView() {
+  const forms = await api('/api/forms');
+  app.append(el('div', { className: 'row' },
+    el('h1', { className: 'grow', textContent: '我的表單' }),
+    el('a', { className: 'btn', href: '#/edit/new', textContent: '＋ 新增表單' }),
+    el('button', { className: 'ghost', textContent: '登出', onclick: async () => { await api('/api/logout', { method: 'POST' }); loginView(); } })));
+  if (!forms.length) app.append(el('p', { className: 'muted', textContent: '還沒有表單，按右上角新增一份。' }));
+  for (const f of forms) {
+    app.append(el('div', { className: 'card' },
+      el('h2', { textContent: f.title }),
+      el('p', { className: 'muted', textContent: `${f.count} 份回覆 · 建立於 ${new Date(f.createdAt).toLocaleString('zh-TW')}` }),
+      el('div', { className: 'row' },
+        el('a', { className: 'btn ghost', href: `#/edit/${f.id}`, textContent: '編輯' }),
+        el('a', { className: 'btn ghost', href: `#/results/${f.id}`, textContent: '查看回覆' }),
+        el('a', { className: 'btn ghost', href: `/f/${f.id}`, target: '_blank', textContent: '開啟填答頁' }),
+        el('button', { className: 'danger', textContent: '刪除', onclick: async () => {
+          if (!confirm(`確定刪除「${f.title}」及其所有回覆？此動作無法復原。`)) return;
+          await api(`/api/forms/${f.id}`, { method: 'DELETE' }); route();
+        } }))));
+  }
+}
+
+async function editView(id) {
+  const isNew = id === 'new';
+  const form = isNew ? { title: '', desc: '', questions: [] } : await api(`/api/forms/${id}`);
+  const box = el('div');
+  const msg = el('p', { className: 'err', role: 'alert' });
+  const addQ = () => { form.questions.push({ id: crypto.randomUUID(), type: 'text', label: '', required: false, options: [] }); draw(); };
+
+  // 上傳圖片按鈕＋移除按鈕；set('') 代表移除
+  function imgPicker(current, set, what = '圖片') {
+    return [
+      el('label', { className: 'btn ghost' }, current ? `更換${what}` : `＋ 加入${what}`,
+        el('input', { type: 'file', accept: 'image/png,image/jpeg,image/gif,image/webp', style: 'position:absolute;opacity:0;width:1px', onchange: async e => {
+          const file = e.target.files[0]; if (!file) return;
+          try { set((await api('/api/images', { method: 'POST', headers: { 'Content-Type': file.type }, body: file })).name); draw(); }
+          catch (err) { msg.textContent = err.message; }
+        } })),
+      current ? el('button', { className: 'danger', textContent: `移除${what}`, onclick: () => { set(''); draw(); } }) : null];
+  }
+
+  function draw() {
+    box.replaceChildren(el('div', { className: 'card head' },
+      el('input', { type: 'text', value: form.title, placeholder: '表單標題', 'aria-label': '表單標題', style: 'font-size:22px', oninput: e => form.title = e.target.value }),
+      el('p'),
+      el('textarea', { value: form.desc, placeholder: '表單說明（選填）', 'aria-label': '表單說明', oninput: e => form.desc = e.target.value })));
+
+    form.questions.forEach((q, i) => {
+      const move = d => { const j = i + d; if (j < 0 || j >= form.questions.length) return; [form.questions[i], form.questions[j]] = [form.questions[j], form.questions[i]]; draw(); };
+      const isChoice = ['radio', 'checkbox', 'select', 'product'].includes(q.type);
+      box.append(el('div', { className: 'card' },
+        el('div', { className: 'row' },
+          el('input', { type: 'text', className: 'grow', value: q.label, placeholder: `第 ${i + 1} 題題目`, 'aria-label': `第 ${i + 1} 題題目`, style: 'width:auto', oninput: e => q.label = e.target.value }),
+          el('select', { style: 'width:auto', 'aria-label': '題型', onchange: e => { q.type = e.target.value; draw(); } },
+            Object.entries(TYPE_NAMES).map(([v, t]) => el('option', { value: v, textContent: t, selected: q.type === v })))),
+        q.image ? el('img', { src: `/img/${q.image}`, alt: '題目附圖', style: 'max-width:100%;max-height:240px;margin-top:8px;display:block' }) : null,
+        el('div', { className: 'row', style: 'margin-top:8px' }, imgPicker(q.image, v => q.image = v)),
+        isChoice ? el('textarea', { value: q.options.join('\n'), placeholder: q.type === 'product' ? '商品名稱，一行一個（打完點框外，下方可設定價格和圖片）' : '選項，一行一個', 'aria-label': '選項，一行一個', style: 'margin-top:8px',
+          oninput: e => q.options = e.target.value.split('\n'), onchange: draw }) : null,
+        // 選項圖片以選項文字對應；改了選項文字，圖片要重新加
+        ['radio', 'checkbox', 'product'].includes(q.type) ? q.options.filter(o => o.trim()).map(o => {
+          const imgs = q.optionImages ||= {}, key = o.trim();
+          return el('div', { className: 'row', style: 'margin-top:6px' },
+            imgs[key] ? el('img', { src: `/img/${imgs[key]}`, alt: key, style: 'width:56px;height:56px;object-fit:cover;border-radius:4px' }) : null,
+            el('span', { className: 'grow', textContent: key }),
+            q.type === 'product' ? el('label', {}, 'NT$ ', el('input', { type: 'number', min: 0, step: 1, value: q.prices?.[key] ?? '', placeholder: '價格',
+              style: 'width:100px;padding:6px;border:1px solid #ccc;border-radius:4px;font:inherit', 'aria-label': `「${key}」的價格`,
+              oninput: e => (q.prices ||= {})[key] = e.target.value })) : null,
+            imgPicker(imgs[key], v => v ? imgs[key] = v : delete imgs[key], `「${key}」的圖片`));
+        }) : null,
+        el('div', { className: 'row', style: 'margin-top:8px' },
+          el('label', { className: 'grow' }, el('input', { type: 'checkbox', checked: q.required, onchange: e => q.required = e.target.checked }), ' 必填'),
+          el('button', { className: 'ghost', textContent: '↑', 'aria-label': '上移', onclick: () => move(-1) }),
+          el('button', { className: 'ghost', textContent: '↓', 'aria-label': '下移', onclick: () => move(1) }),
+          el('button', { className: 'danger', textContent: '刪除題目', onclick: () => { form.questions.splice(i, 1); draw(); } }))));
+    });
+  }
+
+  draw();
+  app.append(el('div', { className: 'row' }, el('a', { href: '#/', textContent: '← 回表單列表' })), box,
+    el('div', { className: 'row' },
+      el('button', { className: 'ghost', textContent: '＋ 新增題目', onclick: addQ }),
+      el('span', { className: 'grow' }),
+      el('button', { textContent: '儲存', onclick: async () => {
+        try {
+          const saved = await api(isNew ? '/api/forms' : `/api/forms/${id}`, { method: isNew ? 'POST' : 'PUT', body: JSON.stringify(form) });
+          location.hash = `#/results/${saved.id}`;
+        } catch (e) { msg.textContent = e.message; }
+      } })), msg);
+  if (isNew) addQ();
+}
+
+async function resultsView(id) {
+  const [form, rows] = await Promise.all([api(`/api/forms/${id}`), api(`/api/forms/${id}/responses`)]);
+  app.append(el('div', { className: 'row' }, el('a', { href: '#/', textContent: '← 回表單列表' })),
+    el('div', { className: 'card head' },
+      el('h1', { textContent: form.title }),
+      el('p', { className: 'muted', textContent: '把下列網址傳給填答者（同一個區網內的裝置用區網網址）：' }),
+      links(id).map(u => el('p', {}, el('code', { textContent: u }))),
+      el('div', { className: 'row' },
+        el('a', { className: 'btn ghost', href: `#/edit/${id}`, textContent: '編輯表單' }),
+        el('a', { className: 'btn', href: `/api/forms/${id}/xlsx`, textContent: '下載 Excel' }),
+        el('a', { className: 'btn ghost', href: `/api/forms/${id}/csv`, textContent: '下載 CSV' }))),
+    el('h2', { textContent: form.questions.some(q => q.type === 'product')
+      ? `共 ${rows.length} 筆訂單 · 營業額 ${money(rows.reduce((s, r) => s + (r.total || 0), 0))}` : `共 ${rows.length} 份回覆` }));
+
+  // 選擇題摘要
+  for (const q of form.questions.filter(q => q.options.length)) {
+    const count = Object.fromEntries(q.options.map(o => [o, 0]));
+    for (const r of rows) {
+      if (q.type === 'product') for (const [o, n] of Object.entries(r.answers[q.id] || {})) { if (o in count) count[o] += n; }
+      else for (const v of [r.answers[q.id]].flat()) if (v in count) count[v]++;
+    }
+    const max = q.type === 'product' ? Math.max(1, ...Object.values(count)) : rows.length || 1;
+    app.append(el('div', { className: 'card' }, el('h2', { textContent: q.type === 'product' ? `${q.label}（銷售數量）` : q.label }),
+      q.options.map(o => el('div', { className: 'row' },
+        el('span', { className: 'grow', textContent: o }),
+        el('meter', { min: 0, max, value: count[o], 'aria-label': o }),
+        el('span', { textContent: q.type === 'product' ? `${count[o]} 件 · ${money(count[o] * (q.prices[o] || 0))}` : `${count[o]}` })))));
+  }
+
+  if (rows.length) app.append(el('div', { className: 'scroll' }, el('table', {},
+    el('thead', {}, el('tr', {}, el('th', { textContent: '編號' }), el('th', { textContent: '提交時間' }), form.questions.map(q => el('th', { textContent: q.label })),
+      rows.some(r => r.total != null) ? el('th', { textContent: '金額' }) : null)),
+    el('tbody', {}, rows.map(r => el('tr', {},
+      el('td', { textContent: r.no ?? '' }),
+      el('td', { textContent: new Date(r.at).toLocaleString('zh-TW') }),
+      form.questions.map(q => el('td', { textContent: fmt(q, r.answers[q.id]) })),
+      rows.some(r => r.total != null) ? el('td', { textContent: r.total != null ? money(r.total) : '' }) : null))))));
+}
+
+window.addEventListener('hashchange', route);
+fetch('/api/session').then(r => r.json()).then(s => s.admin ? api('/api/info').then(i => { info = i; route(); }) : loginView());
+</script>
+</body>
+</html>

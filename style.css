@@ -1,0 +1,44 @@
+* { box-sizing: border-box; }
+body { margin: 0; font: 15px/1.6 system-ui, "Microsoft JhengHei", sans-serif; background: #f1f3f4; color: #202124; }
+main { max-width: 760px; margin: 24px auto; padding: 0 16px; }
+.card { background: #fff; border-radius: 8px; padding: 20px 24px; margin-bottom: 12px; border: 1px solid #dadce0; }
+.card.head { border-top: 8px solid #5b4fc4; }
+h1 { margin: 0 0 8px; font-size: 26px; font-weight: 500; }
+h2 { font-size: 18px; margin: 0 0 8px; }
+input[type=text], textarea, select { width: 100%; padding: 8px 10px; border: 1px solid #ccc; border-radius: 4px; font: inherit; }
+textarea { min-height: 70px; resize: vertical; }
+button, .btn { background: #5b4fc4; color: #fff; border: 0; border-radius: 4px; padding: 8px 16px; font: inherit; cursor: pointer; text-decoration: none; display: inline-block; }
+button.ghost, .btn.ghost { background: transparent; color: #5b4fc4; border: 1px solid #c9c4ee; }
+button.danger { background: transparent; color: #c5221f; border: 1px solid #f1c0bd; }
+button:focus-visible, .btn:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-visible { outline: 2px solid #5b4fc4; outline-offset: 2px; }
+.row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.grow { flex: 1; }
+.muted { color: #5f6368; font-size: 13px; }
+.req { color: #c5221f; }
+.err { color: #c5221f; }
+.opt { display: block; margin: 4px 0; }
+table { border-collapse: collapse; width: 100%; background: #fff; }
+th, td { border: 1px solid #dadce0; padding: 6px 8px; text-align: left; vertical-align: top; white-space: pre-wrap; }
+.scroll { overflow-x: auto; }
+code { background: #eef; padding: 2px 6px; border-radius: 4px; word-break: break-all; }
+
+/* 商城外觀：有「商品」題時套用 */
+body.shop main { max-width: 1040px; padding-bottom: 80px; }
+body.shop .card.head { border-top: 0; background: linear-gradient(135deg, #5b4fc4, #8a6fe0); color: #fff; }
+body.shop .card.head .req { color: #ffe0e0; }
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 14px; clear: both; }
+.pcard { border: 1px solid #e3e3ea; border-radius: 10px; overflow: hidden; display: flex; flex-direction: column; background: #fff; transition: box-shadow .15s; }
+.pcard:hover { box-shadow: 0 4px 14px rgba(0,0,0,.08); }
+.pcard.picked { border-color: #5b4fc4; box-shadow: 0 0 0 2px #5b4fc4 inset; }
+.pcard img, .pcard .noimg { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; background: #f1f1f5; }
+.pcard .noimg { display: grid; place-items: center; color: #999; font-size: 13px; }
+.pcard .pname { padding: 10px 12px 0; font-weight: 500; }
+.pcard .price { padding: 2px 12px 8px; color: #c0392b; font-weight: 700; font-size: 17px; }
+.stepper { display: flex; align-items: center; justify-content: center; gap: 6px; padding: 0 12px 12px; margin-top: auto; }
+.stepper button { width: 36px; height: 36px; padding: 0; border-radius: 50%; font-size: 18px; }
+.stepper .qty { min-width: 32px; text-align: center; font-size: 16px; }
+.bar { position: fixed; left: 0; right: 0; bottom: 0; display: flex; gap: 12px; align-items: center; padding: 12px max(16px, calc((100vw - 1040px) / 2 + 16px)); background: #fff; border-top: 1px solid #dadce0; box-shadow: 0 -2px 10px rgba(0,0,0,.06); z-index: 5; }
+.bar button { padding: 10px 28px; font-size: 16px; }
+.big { font-size: 20px; font-weight: 700; }
+dialog.card { margin: auto; max-width: 420px; width: calc(100% - 32px); }
+dialog::backdrop { background: rgba(0,0,0,.4); }

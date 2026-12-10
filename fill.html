@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="zh-Hant-TW">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>填寫表單</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<main id="app"></main>
+<script>
+const app = document.getElementById('app');
+const id = location.pathname.split('/').pop();
+function el(tag, props = {}, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) k.includes('-') ? e.setAttribute(k, v) : (e[k] = v);
+  for (const k of kids.flat()) if (k != null) e.append(k);
+  return e;
+}
+
+const money = n => `NT$ ${Number(n).toLocaleString('zh-TW')}`;
+
+fetch(`/api/forms/${id}`).then(r => r.ok ? r.json() : Promise.reject()).then(form => {
+  document.title = form.title;
+  const products = form.questions.filter(q => q.type === 'product');
+  const shop = products.length > 0;
+  if (shop) document.body.classList.add('shop');
+  const cart = {}; // 題目 id -> { 商品名: 數量 }
+  const msg = el('p', { className: 'err', role: 'alert' });
+  const fm = el('form');
+  fm.append(el('div', { className: 'card head' },
+    el('h1', { textContent: form.title }),
+    form.desc ? el('p', { textContent: form.desc, style: 'white-space:pre-wrap' }) : null,
+    form.questions.some(q => q.required) ? el('p', { className: 'req', textContent: '* 表示必填' }) : null));
+
+  const items = () => products.flatMap(q => Object.entries(cart[q.id] || {}).filter(([, n]) => n > 0).map(([o, n]) => ({ o, n, price: q.prices[o] || 0 })));
+  const summary = el('span', { className: 'grow', 'aria-live': 'polite' });
+  const refresh = () => {
+    const list = items();
+    summary.textContent = `購物車：${list.reduce((s, i) => s + i.n, 0)} 件 · 合計 ${money(list.reduce((s, i) => s + i.n * i.price, 0))}`;
+  };
+
+  for (const q of form.questions) {
+    const qid = 'q-' + q.id;
+    const title = el('div', { style: 'font-weight:500;margin-bottom:8px' }, q.label, q.required ? el('span', { className: 'req', textContent: ' *' }) : null);
+    if (q.image) title.append(el('img', { src: `/img/${q.image}`, alt: '題目附圖', style: 'display:block;max-width:100%;max-height:400px;margin-top:8px' }));
+    let input;
+    if (q.type === 'product') {
+      const c = cart[q.id] = {};
+      input = el('div', { className: 'grid' }, q.options.map(o => {
+        const qty = el('output', { className: 'qty', textContent: '0', 'aria-label': `${o} 數量` });
+        const step = d => { c[o] = Math.min(Math.max((c[o] || 0) + d, 0), 999); qty.textContent = c[o]; card.classList.toggle('picked', c[o] > 0); refresh(); };
+        const card = el('div', { className: 'pcard' },
+          q.optionImages?.[o] ? el('img', { src: `/img/${q.optionImages[o]}`, alt: o }) : el('div', { className: 'noimg', textContent: '無圖片' }),
+          el('div', { className: 'pname', textContent: o }),
+          el('div', { className: 'price', textContent: money(q.prices[o] || 0) }),
+          el('div', { className: 'stepper' },
+            el('button', { type: 'button', textContent: '−', 'aria-label': `減少 ${o}`, onclick: () => step(-1) }),
+            qty,
+            el('button', { type: 'button', textContent: '＋', 'aria-label': `增加 ${o}`, onclick: () => step(1) })));
+        return card;
+      }));
+    }
+    else if (q.type === 'text') input = el('input', { type: 'text', name: q.id, id: qid, required: q.required });
+    else if (q.type === 'paragraph') input = el('textarea', { name: q.id, id: qid, required: q.required });
+    else if (q.type === 'select') input = el('select', { name: q.id, id: qid, required: q.required },
+      el('option', { value: '', textContent: '請選擇' }), q.options.map(o => el('option', { value: o, textContent: o })));
+    else input = q.options.map(o => el('label', { className: 'opt' },
+      el('input', { type: q.type, name: q.id, value: o, required: q.required && q.type === 'radio' }), ' ', o,
+      q.optionImages?.[o] ? el('img', { src: `/img/${q.optionImages[o]}`, alt: o, style: 'display:block;max-width:min(100%,320px);max-height:240px;margin:4px 0 8px 24px;border-radius:6px' }) : null));
+    const card = Array.isArray(input) || q.type === 'product'
+      ? el('fieldset', { className: 'card' }, el('legend', { style: 'float:left;width:100%;padding:0' }, title), input)
+      : el('div', { className: 'card' }, el('label', { htmlFor: qid }, title), input);
+    fm.append(card);
+  }
+
+  const submitBtn = el('button', { type: 'submit', textContent: shop ? '結帳' : '提交' });
+  fm.append(shop ? el('div', { className: 'bar' }, summary, submitBtn) : el('div', { className: 'row' }, submitBtn), msg);
+  refresh();
+
+  const send = async () => {
+    const data = {};
+    for (const q of form.questions) data[q.id] = q.type === 'product' ? cart[q.id]
+      : q.type === 'checkbox' ? new FormData(fm).getAll(q.id) : (new FormData(fm).get(q.id) ?? '');
+    const r = await fetch(`/api/forms/${id}/responses`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) });
+    const res = await r.json();
+    if (!r.ok) return msg.textContent = res.error;
+    document.body.classList.remove('shop');
+    app.replaceChildren(el('div', { className: 'card head' }, el('h1', { textContent: form.title }),
+      shop ? [el('p', { textContent: '訂單已送出，謝謝你的訂購！' }),
+        el('p', { className: 'big', textContent: `訂單編號 #${String(res.no).padStart(4, '0')}` }),
+        el('p', { textContent: `訂單金額 ${money(res.total)}` })]
+        : el('p', { textContent: '已收到你的回覆，謝謝！' })));
+  };
+
+  // 結帳前先列出訂單明細確認
+  fm.onsubmit = e => {
+    e.preventDefault();
+    msg.textContent = '';
+    if (!shop) return send();
+    const list = items();
+    if (!list.length) return msg.textContent = '購物車是空的，請先選商品。';
+    const dlg = el('dialog', { className: 'card', 'aria-labelledby': 'dlg-title' },
+      el('h2', { id: 'dlg-title', textContent: '確認訂單' }),
+      el('table', {}, el('tbody', {}, list.map(i => el('tr', {},
+        el('td', { textContent: i.o }), el('td', { textContent: `x${i.n}` }), el('td', { textContent: money(i.n * i.price) }))))),
+      el('p', { className: 'big', textContent: `合計 ${money(list.reduce((s, i) => s + i.n * i.price, 0))}` }),
+      el('div', { className: 'row' },
+        el('button', { type: 'button', className: 'ghost', textContent: '返回修改', onclick: () => dlg.close() }),
+        el('span', { className: 'grow' }),
+        el('button', { type: 'button', textContent: '確認送出', onclick: () => { dlg.close(); send(); } })));
+    dlg.onclose = () => dlg.remove();
+    document.body.append(dlg);
+    dlg.showModal();
+  };
+  app.append(fm);
+}).catch(() => app.append(el('div', { className: 'card' }, el('p', { textContent: '找不到這份表單，可能已被刪除。' }))));
+</script>
+</body>
+</html>
